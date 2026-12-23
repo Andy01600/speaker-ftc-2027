@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Speaker FTC 2027</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{--bg:#0f1420;--card:#1a2133;--line:#2c364f;--txt:#f2f4f9;--mut:#9aa5bd;--red:#e0454d;--blue:#3b7cf0;--gold:#ffc94d;--ok:#3fbf7f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.4 -apple-system,system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:calc(8px + env(safe-area-inset-top)) 12px 8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+main{max-width:1100px;margin:auto;padding:12px}
+button,select,input,textarea{font:inherit;color:var(--txt);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+button{cursor:pointer}
+button.on{background:var(--txt);color:var(--bg);font-weight:600}
+input,textarea{width:100%}
+textarea{resize:vertical;min-height:64px}
+.sp{flex:1}
+.mut{color:var(--mut)}.small{font-size:14px}
+.grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.tile{display:block;width:100%;text-align:left}
+.num{font-weight:800;font-variant-numeric:tabular-nums}
+.done{border-color:var(--ok)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+h1{margin:4px 0;font-size:30px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:18px 0 6px}
+.top{font-size:22px;font-weight:700;color:var(--gold);margin:12px 0}
+.fact{display:flex;gap:10px;align-items:flex-start;font-size:20px;margin:8px 0}
+.fact input{width:22px;height:22px;flex:none;margin-top:3px}
+.fact.told span{opacity:.4;text-decoration:line-through}
+label.f{display:block;margin:10px 0}
+.match{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.side{border-radius:14px;padding:8px;border:2px solid var(--red)}.side.b{border-color:var(--blue)}
+.side .card{margin:6px 0;padding:12px;cursor:pointer}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media(max-width:620px){.match{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <select id="reg" aria-label="Régionale"></select>
+  <button data-v="teams">Équipes</button>
+  <button data-v="matches">Matchs</button>
+  <span class="sp"></span>
+  <span id="status" class="mut small"></span>
+  <button data-v="settings">Réglages</button>
+</header>
+<main id="main">Chargement...</main>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem("spk." + k)) ?? d; } catch { return d; } };
+const save = (k, v) => localStorage.setItem("spk." + k, JSON.stringify(v));
+const FIELDS = [["prononciation","Prononciation du nom"],["robot","Le robot en une phrase"],["anecdote","Une anecdote de la saison"],["fierte","La fierté de l'équipe"]];
+
+let DATA, view = "teams", team = null, query = "", offline_ready = false;
+let notes = load("notes", {}), told = load("told", {}), sched = load("sched", {}), cfg = load("cfg", {repo:"",token:""});
+let regId = load("reg", null), matchIdx = load("idx", {});
+
+const reg = () => DATA.regionales.find(r => r.id === regId);
+const info = n => DATA.equipes[n] || {nom:"Équipe inconnue", faits:[], lien:[], passe:[]};
+const hasNote = n => FIELDS.some(([k]) => (notes[n]?.[k] || "").trim());
+const dirty = () => Object.values(notes).filter(n => n.dirty).length;
+
+function status() {
+  const d = dirty();
+  const s = !cfg.token ? "notes sur cette tablette seulement" : d ? d + " note(s) à synchroniser" : "notes synchronisées";
+  $("#status").textContent = (navigator.onLine ? "" : "hors ligne · ") + s + (offline_ready ? "" : " · pas encore prête hors ligne");
+}
+
+function teamList() {
+  const q = query.toLowerCase();
+  const list = reg().equipes.filter(n => !q || (n + " " + info(n).nom + " " + (info(n).ville||"")).toLowerCase().includes(q));
+  return list.sort((a,b) => a-b).map(n => `<button class="tile ${hasNote(n)?"done":""}" data-team="${n}">
+    <span class="num">${n}</span> ${esc(info(n).nom || "Sans nom")}<br><span class="mut small">${esc(info(n).ville)}${hasNote(n)?" · interviewée":""}</span></button>`).join("");
+}
+
+function sheet(n) {
+  const t = info(n), note = notes[n] || {}, done = told[regId + ":" + n] || [];
+  const fact = (txt, key) => `<label class="fact ${done.includes(key)?"told":""}"><input type="checkbox" data-told="${esc(key)}" ${done.includes(key)?"checked":""}><span>${esc(txt)}</span></label>`;
+  const meta = [t.ville, t.etab, t.rookie && "depuis " + t.rookie].filter(Boolean).join(" · ");
+  return `<button data-back>Retour</button>
+  <div class="card"><h1><span class="num">${n}</span> ${esc(t.nom || "Sans nom")}</h1><div class="mut">${esc(meta)}</div>
+  ${note.prononciation ? `<div>Se prononce : <b>${esc(note.prononciation)}</b></div>` : ""}
+  ${t.top ? `<div class="top">${esc(t.top)}</div>` : ""}
+  ${t.faits.map(f => fact(f, f)).join("")}
+  ${note.anecdote ? fact(note.anecdote, "anecdote") : ""}
+  ${note.fierte ? fact(note.fierte, "fierte") : ""}
+  ${note.robot ? fact(note.robot, "robot") : ""}
+  ${t.lien.map(l => `<div class="mut small">${esc(l)}</div>`).join("")}
+  ${t.passe.length ? `<h2>L'an passé</h2>${t.passe.map(p => `<div class="small">${esc(p)}</div>`).join("")}` : ""}
+  </div>
+  <div class="card"><h2 style="margin-top:0">Interview</h2><div class="mut small">Enregistré à chaque frappe. Pas de nom d'élève.</div>
+  ${FIELDS.map(([k,l]) => `<label class="f">${l}<textarea data-note="${k}" rows="2">${esc(note[k])}</textarea></label>`).join("")}</div>`;
+}
+
+function matches() {
+  const s = sched[regId], i = Math.min(matchIdx[regId] || 0, (s?.length || 1) - 1);
+  let h = `<div class="row card"><button data-import>Importer le planning</button><span id="msg" class="mut small">${s ? s.length + " matchs enregistrés" : "Aucun planning enregistré"}</span></div>`;
+  h += `<div class="card"><div class="mut small">Saisie directe : 2 numéros rouges puis 2 bleus</div><div class="row">${[0,1,2,3].map(k => `<input inputmode="numeric" data-manual="${k}" placeholder="${k<2?"Rouge":"Bleu"}" style="width:110px;border-color:var(${k<2?"--red":"--blue"})">`).join("")}<button data-show>Afficher</button></div></div>`;
+  h += `<div id="current">`;
+  if (s?.length) {
+    const m = s[i];
+    h += `<div class="row"><button data-step="-1">Précédent</button><select data-pick>${s.map((x,k) => `<option value="${k}" ${k===i?"selected":""}>${esc(x.label)}</option>`).join("")}</select><button data-step="1">Suivant</button><span class="mut">${esc(m.time)}</span></div><p></p>` + versus(m.red, m.blue);
+  }
+  return h + "</div>";
+}
+
+function versus(red, blue) {
+  const mini = n => { const t = info(n), note = notes[n] || {};
+    const line = note.anecdote || t.faits[0] || note.fierte || note.robot || "";
+    return `<div class="card" data-team="${n}"><div><span class="num">${n}</span> <b>${esc(t.nom)}</b></div><div class="mut small">${esc(t.ville)}</div>
+    ${note.prononciation?`<div class="small">Se prononce : ${esc(note.prononciation)}</div>`:""}${t.top?`<div style="color:var(--gold)">${esc(t.top)}</div>`:""}${line?`<div>${esc(line)}</div>`:""}</div>`; };
+  return `<div class="match"><div class="side">${red.map(mini).join("")}</div><div class="side b">${blue.map(mini).join("")}</div></div>`;
+}
+
+function settings() {
+  return `<div class="card"><h2 style="margin-top:0">Synchronisation des notes</h2>
+  <label class="f">Dépôt GitHub privé (compte/depot)<input id="repo" value="${esc(cfg.repo)}" autocapitalize="off" autocorrect="off"></label>
+  <label class="f">Jeton<input id="token" type="password" value="${esc(cfg.token)}"></label>
+  <div class="row"><button data-cfg>Enregistrer et synchroniser</button><span id="msg" class="mut small"></span></div></div>
+  <div class="card"><h2 style="margin-top:0">Secours</h2><div class="row"><button data-export>Exporter les notes</button><label>Importer <input type="file" id="file" accept=".json"></label></div></div>
+  <div class="card mut small">Avant la régionale : ouvrir l'app avec du wifi, l'ajouter à l'écran d'accueil, la rouvrir depuis l'icône, puis tester en mode avion. Saisir le jeton depuis l'icône, pas depuis le navigateur.</div>`;
+}
+
+function render() {
+  document.querySelectorAll("header [data-v]").forEach(b => b.classList.toggle("on", !team && b.dataset.v === view));
+  let h;
+  if (team) h = sheet(team);
+  else if (view === "teams") {
+    const L = reg().equipes;
+    h = `<p class="mut">${L.filter(hasNote).length} / ${L.length} interviewées</p><p><input id="q" type="search" placeholder="Numéro, nom ou ville" value="${esc(query)}"></p><div class="grid" id="list">${teamList()}</div>`;
+  } else h = view === "matches" ? matches() : settings();
+  $("#main").innerHTML = h;
+  status();
+}
+
+async function importSchedule() {
+  const r = reg(), msg = t => { const e = $("#msg"); if (e) e.textContent = t; };
+  if (!navigator.onLine) return msg("Pas de réseau. Le planning déjà enregistré reste disponible.");
+  msg("Import en cours...");
+  try {
+    const q = `{eventByCode(season:${DATA.saison},code:"${r.code_ftc}"){matches{matchNum series tournamentLevel scheduledStartTime teams{teamNumber alliance}}}}`;
+    const res = await fetch("https://api.ftcscout.org/graphql", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({query:q}), signal: AbortSignal.timeout(15000)});
+    const list = (await res.json()).data?.eventByCode?.matches || [];
+    if (!list.length) return msg("Planning pas encore publié. Utiliser la saisie directe.");
+    const quals = m => m.tournamentLevel === "Quals";
+    list.sort((a,b) => (quals(b) - quals(a)) || a.series - b.series || a.matchNum - b.matchNum);
+    sched[r.id] = list.map(m => ({
+      label: quals(m) ? "Qualif " + m.matchNum : "Playoff " + (m.series ? m.series + "-" : "") + (m.matchNum % 1000),
+      time: m.scheduledStartTime ? new Date(m.scheduledStartTime).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}) : "",
+      red: m.teams.filter(t => t.alliance === "Red").map(t => t.teamNumber),
+      blue: m.teams.filter(t => t.alliance === "Blue").map(t => t.teamNumber)}));
+    save("sched", sched);
+    if (view === "matches" && !team) render();
+  } catch { msg("Pas de réseau. Le planning déjà enregistré reste disponible."); }
+}
+
+/* Synchronisation : un fichier notes.json dans un dépôt privé, la version la plus récente de chaque équipe gagne */
+let syncing = false, timer;
+const b64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const unb64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,"")), c => c.charCodeAt(0)));
+function merge(remote) {
+  for (const [n, r] of Object.entries(remote)) if (!notes[n] || (r.maj||0) > (notes[n].maj||0)) notes[n] = {...r};
+}
+async function sync() {
+  if (syncing) return "Synchronisation déjà en cours";
+  if (!cfg.token || !cfg.repo || !navigator.onLine) return "Pas de jeton ou pas de réseau";
+  syncing = true;
+  try {
+    const url = `https://api.github.com/repos/${cfg.repo}/contents/notes.json`;
+    const headers = {Authorization: "Bearer " + cfg.token, Accept: "application/vnd.github+json"};
+    const get = await fetch(url, {headers, cache: "no-store"});
+    if (!get.ok && get.status !== 404) return "Refus GitHub (" + get.status + ")";
+    const file = get.ok ? await get.json() : null;
+    const remote = file ? JSON.parse(unb64(file.content) || "{}") : {};
+    merge(remote);
+    const out = {}, sent = {};
+    for (const [n, v] of Object.entries(notes)) { const {dirty, ...rest} = v; out[n] = rest; sent[n] = v.maj; }
+    if (dirty()) {
+      const put = await fetch(url, {method:"PUT", headers, body: JSON.stringify({message:"Notes speaker", content: b64(JSON.stringify(out, null, 1)), sha: file?.sha})});
+      if (!put.ok) return "Envoi refusé (" + put.status + ")";
+      for (const n in sent) if (notes[n].maj === sent[n]) delete notes[n].dirty;
+    }
+    save("notes", notes);
+    return "Synchronisé";
+  } catch { return "Réseau indisponible"; }
+  finally { syncing = false; status(); }
+}
+
+document.addEventListener("click", e => {
+  const el = e.target.closest("button,[data-team]"); if (!el) return;
+  const d = el.dataset;
+  if (d.v) { view = d.v; team = null; render(); }
+  else if (d.team) { team = +d.team; render(); scrollTo(0,0); }
+  else if ("back" in d) { team = null; render(); }
+  else if ("import" in d) importSchedule();
+  else if (d.step) { const n = sched[regId].length; matchIdx[regId] = Math.max(0, Math.min(n-1, (matchIdx[regId]||0) + +d.step)); save("idx", matchIdx); render(); }
+  else if ("show" in d) {
+    const v = [...document.querySelectorAll("[data-manual]")].map(i => +i.value);
+    $("#current").innerHTML = versus(v.slice(0,2).filter(Boolean), v.slice(2).filter(Boolean));
+  }
+  else if ("cfg" in d) { cfg = {repo: $("#repo").value.trim(), token: $("#token").value.trim()}; save("cfg", cfg); sync().then(m => $("#msg") && ($("#msg").textContent = m)); }
+  else if ("export" in d) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(notes,null,1)], {type:"application/json"}));
+    a.download = "notes_speaker.json"; a.click();
+  }
+});
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.id === "q") { query = t.value; $("#list").innerHTML = teamList(); }
+  else if (t.dataset.note) {
+    notes[team] = {...notes[team], [t.dataset.note]: t.value, maj: Date.now(), dirty: true};
+    save("notes", notes); status();
+    clearTimeout(timer); timer = setTimeout(sync, 15000);
+  }
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.id === "reg") { regId = t.value; save("reg", regId); team = null; render(); }
+  else if (t.dataset.told) {
+    const k = regId + ":" + team, s = new Set(told[k]);
+    t.checked ? s.add(t.dataset.told) : s.delete(t.dataset.told);
+    told[k] = [...s]; save("told", told); t.parentElement.classList.toggle("told", t.checked);
+  }
+  else if ("pick" in t.dataset) { matchIdx[regId] = +t.value; save("idx", matchIdx); render(); }
+  else if (t.id === "file" && t.files[0]) t.files[0].text().then(x => { merge(JSON.parse(x)); for (const n in notes) notes[n].dirty = true; save("notes", notes); render(); sync(); });
+});
+addEventListener("online", () => { status(); sync(); });
+addEventListener("offline", status);
+document.addEventListener("visibilitychange", () => sync());
+
+fetch("data.json").then(r => r.json()).then(d => {
+  DATA = d;
+  if (!reg()) { const today = new Date().toISOString().slice(0,10); regId = (d.regionales.find(r => r.date >= today) || d.regionales[0]).id; }
+  $("#reg").innerHTML = d.regionales.map(r => `<option value="${r.id}" ${r.id===regId?"selected":""}>${esc(r.nom)} · ${r.date.split("-").reverse().slice(0,2).join("/")}</option>`).join("");
+  render(); sync();
+}).catch(() => $("#main").textContent = "Impossible de charger les données. Ouvrir une première fois avec du réseau.");
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js");
+  navigator.serviceWorker.ready.then(() => { offline_ready = true; if (DATA) status(); });
+}
+navigator.storage?.persist?.();
+</script>
+</body>
+</html>
