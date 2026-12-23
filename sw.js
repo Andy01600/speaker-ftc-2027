@@ -1,4 +1,4 @@
-const CACHE = "speaker-8d7b675169";
+const CACHE = "speaker-be4683e191";
 const FILES = ["./", "index.html", "data.json", "manifest.webmanifest", "icon.png"];
 self.addEventListener("install", e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, {cache: "reload"})))).then(() => self.skipWaiting())));
